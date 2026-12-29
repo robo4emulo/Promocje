@@ -37,7 +37,7 @@ details{margin-top:8px;color:var(--mute)}a{color:#3b82f6}
 const sel={s:'',d:''};
 function f(){let c=0;for(const a of document.querySelectorAll('article')){
 a.hidden=!(a.textContent.toLowerCase().includes(q.value.toLowerCase())&&(!sel.s||a.dataset.s===sel.s)&&(!sel.d||a.dataset.d===sel.d));
-if(!a.hidden)c++}n.textContent=c?'Показано: '+c:'Зараз таких акцій не знайдено'}
+if(!a.hidden)c++}n.textContent=c?'Показано: '+c:'0'}
 for(const b of document.querySelectorAll('button'))b.onclick=()=>{const k=b.parentElement.dataset.k;
 sel[k]=b.dataset.v;for(const x of b.parentElement.children)x.classList.toggle('on',x===b);f()};
 q.oninput=f;f();
@@ -88,7 +88,23 @@ def chips(values, rows, key):
         for v in values)
 
 
+def wanted(r):
+    """У пункті Alpro лишає тільки Alpro Barista Kokos."""
+    if r["deal"] != "⭐ Alpro":
+        return True
+    name = r["name"].lower()
+    if "alpro" not in name:
+        return False
+    if "kokos" in name:
+        info = r["description"]  # картки з сайтів: перевіряємо ще й "barista"
+        return info.startswith("Прочитано") or "barista" in (name + info).lower()
+    # акція на всі напої Alpro також стосується цього товару
+    return bool(re.search(r"wszystk|alpro barista$", name)) and not re.search(
+        r"owsian|migda|soj|ryż|jogurt|deser", name)
+
+
 def render(rows):
+    rows = [r for r in rows if wanted(r)]
     return (PAGE.replace("@DATE@", date.today().strftime("%d.%m.%Y"))
             .replace("@STORES@", chips(STORES, rows, "store"))
             .replace("@DEALS@", chips(DEALS, rows, "deal"))
