@@ -1,11 +1,13 @@
 """Відкриває газетки Biedronka і читає їхні сторінки через Gemini API."""
 import base64
+import hashlib
 import io
 import json
 import os
 import re
 import time
 import urllib.request
+from pathlib import Path
 
 from PIL import Image
 
@@ -30,14 +32,26 @@ def api(path, body=None):
         return json.load(res)
 
 
-def pick_model():
-    """Найновіша модель Flash, доступна для цього ключа."""
-    found = []
+def pick_models():
+    """Найновіша Flash і запасна Flash-Lite, доступні для цього ключа."""
+    found = {"": [], "-lite": []}
     for m in api("models?pageSize=1000")["models"]:
-        match = re.fullmatch(r"models/gemini-([\d.]+)-flash", m["name"])
+        match = re.fullmatch(r"models/gemini-([\d.]+)-flash(-lite)?", m["name"])
         if match and "generateContent" in m.get("supportedGenerationMethods", []):
-            found.append((float(match.group(1)), m["name"]))
-    return max(found)[1]
+            found[match.group(2) or ""].append((float(match.group(1)), m["name"]))
+    return [max(v)[1] for v in found.values() if v]
+
+
+def load_cache():
+    """Прочитане минулого разу: лежить поруч з опублікованою сторінкою."""
+    try:
+        owner, repo = os.environ["GITHUB_REPOSITORY"].split("/")
+        url = f"https://{owner}.github.io/{repo}/cache.json"
+        with urllib.request.urlopen(url, timeout=30) as res:
+            return json.load(res)
+    except Exception as e:
+        print(f"[gazetka] кешу ще немає: {e}")
+        return {}
 
 
 def page_images(browser, url, limit=90):
@@ -87,54 +101,82 @@ def page_images(browser, url, limit=90):
     return list(dict.fromkeys(images.values()))
 
 
-def read_pages(model, pages):
+def read_pages(models, pages):
+    """Повертає список акцій або None, якщо жодна модель не відповіла."""
     parts = [{"text": PROMPT}] + [
         {"inline_data": {"mime_type": "image/jpeg",
                          "data": base64.b64encode(p).decode()}} for p in pages]
     body = {"contents": [{"parts": parts}],
             "generationConfig": {"responseMimeType": "application/json"}}
-    for attempt in (1, 2):
-        try:
-            answer = api(f"{model}:generateContent", body)
-            return json.loads(answer["candidates"][0]["content"]["parts"][-1]["text"])
-        except Exception as e:
-            print(f"    Gemini, спроба {attempt}: {e}")
-            time.sleep(60)
-    return []
+    for wait in (30, 90):
+        for model in models:
+            try:
+                answer = api(f"{model}:generateContent", body)
+                return json.loads(answer["candidates"][0]["content"]["parts"][-1]["text"])
+            except Exception as e:
+                print(f"    {model}: {e}")
+        time.sleep(wait)
+    return None
+
+
+def add_rows(entry, found, url):
+    for r in found:
+        deal, name = r.get("deal"), r.get("name")
+        if deal not in ("1+1", "2+2", "2-й за 1 zł") or not name:
+            continue
+        note = "Прочитано ШІ з газетки, перевірте перед покупкою."
+        if r.get("card"):
+            note += " Потрібна картка Moja Biedronka."
+        entry["rows"][f"{deal}|{name.lower()}"] = {
+            "store": "biedronka", "deal": deal, "name": name,
+            "price": r.get("price") or "", "dates": r.get("dates") or "",
+            "end": r.get("end") or "2099-01-01", "description": note, "link": url}
 
 
 def gazetka_rows(browser):
     if not os.environ.get("GEMINI_API_KEY"):
         print("[gazetka] немає ключа GEMINI_API_KEY")
         return []
-    rows = {}
+    old, cache, failed = load_cache(), {}, 0
     try:
-        model = pick_model()
-        print(f"[gazetka] модель: {model}")
         page = browser.new_page()
         page.goto(LIST_URL, wait_until="domcontentloaded", timeout=60000)
         links = page.eval_on_selector_all("a[href*='press,id']", "a => a.map(x => x.href)")
         page.close()
         links = list(dict.fromkeys(u.split("#")[0] for u in links if WANTED.search(u)))[:3]
         print(f"[gazetka] газеток: {len(links)}")
+        cache = {u: old[u] for u in links if u in old}
+        models = None
         for url in links:
+            entry = cache.setdefault(url, {"rows": {}, "done": [], "complete": False})
+            if entry["complete"]:
+                print(f"[gazetka] уже прочитана: {url}")
+                continue
             images = page_images(browser, url)
-            print(f"[gazetka] {url}: сторінок {len(images)}")
-            for i in range(0, len(images), 12):
-                for r in read_pages(model, images[i:i + 12]):
-                    deal, name = r.get("deal"), r.get("name")
-                    if deal not in ("1+1", "2+2", "2-й за 1 zł") or not name:
-                        continue
-                    note = "Прочитано ШІ з газетки, перевірте перед покупкою."
-                    if r.get("card"):
-                        note += " Потрібна картка Moja Biedronka."
-                    rows[(deal, name.lower())] = {
-                        "store": "biedronka", "deal": deal, "name": name,
-                        "price": r.get("price") or "", "dates": r.get("dates") or "",
-                        "end": r.get("end") or "2099-01-01",
-                        "description": note, "link": url}
-                time.sleep(15)  # ліміти безкоштовного тарифу
+            new = [(hashlib.sha1(i).hexdigest(), i) for i in images]
+            new = [(h, i) for h, i in new if h not in entry["done"]]
+            print(f"[gazetka] {url}: сторінок {len(images)}, нових {len(new)}")
+            left = len(new)
+            for n in range(0, len(new), 12):
+                if failed >= 2:  # ліміт вичерпано, дочитаємо наступного разу
+                    break
+                models = models or pick_models()
+                batch = new[n:n + 12]
+                found = read_pages(models, [i for _, i in batch])
+                if found is None:
+                    failed += 1
+                    continue
+                failed = 0
+                add_rows(entry, found, url)
+                entry["done"] += [h for h, _ in batch]
+                left -= len(batch)
+                time.sleep(15)
+            entry["complete"] = bool(images) and left == 0
     except Exception as e:
         print(f"[gazetka] помилка: {e}")
+        cache = cache or old
+    Path("site").mkdir(exist_ok=True)
+    Path("site/cache.json").write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    rows = [r for entry in cache.values() for r in entry["rows"].values()]
     print(f"[gazetka] знайдено акцій: {len(rows)}")
-    return list(rows.values())
+    return rows
