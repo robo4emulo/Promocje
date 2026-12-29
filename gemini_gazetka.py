@@ -20,7 +20,8 @@ PROMPT = """Це сторінки польської газетки Biedronka. �
 Відповідь: JSON-масив об'єктів з полями deal, name (товар польською),
 price (ціна без акції, наприклад "15,99", або ""), dates (як на сторінці),
 end (останній день акції, РРРР-ММ-ДД, поточний рік 2026/2027),
-card (true, якщо потрібна картка Moja Biedronka). Якщо акцій немає: []."""
+card (true, якщо потрібна картка Moja Biedronka),
+img (номер зображення, на якому ця акція). Якщо акцій немає: []."""
 
 
 def api(path, body=None):
@@ -98,14 +99,16 @@ def page_images(browser, url, limit=90):
             print(f"    сторінка {n}: {e}")
         idle = 0 if len(images) > before else idle + 1
     page.close()
-    return list(dict.fromkeys(images.values()))
+    return [(u, d) for d, u in {d: u for u, d in images.items()}.items()]  # (адреса, картинка)
 
 
 def read_pages(models, pages):
     """Повертає список акцій або None, якщо жодна модель не відповіла."""
-    parts = [{"text": PROMPT}] + [
-        {"inline_data": {"mime_type": "image/jpeg",
-                         "data": base64.b64encode(p).decode()}} for p in pages]
+    parts = [{"text": PROMPT}]
+    for n, data in enumerate(pages, 1):
+        parts += [{"text": f"Зображення {n}:"},
+                  {"inline_data": {"mime_type": "image/jpeg",
+                                   "data": base64.b64encode(data).decode()}}]
     body = {"contents": [{"parts": parts}],
             "generationConfig": {"responseMimeType": "application/json"}}
     for wait in (30, 90):
@@ -119,18 +122,22 @@ def read_pages(models, pages):
     return None
 
 
-def add_rows(entry, found, url):
+def add_rows(entry, found, url, page_urls):
     for r in found:
         deal, name = r.get("deal"), r.get("name")
         if deal not in ("1+1", "2+2", "2-й за 1 zł") or not name:
             continue
+        try:  # посилання на саму сторінку з акцією
+            link = page_urls[int(r["img"]) - 1] if int(r["img"]) > 0 else url
+        except (KeyError, IndexError, TypeError, ValueError):
+            link = url
         note = "Прочитано ШІ з газетки, перевірте перед покупкою."
         if r.get("card"):
             note += " Потрібна картка Moja Biedronka."
         entry["rows"][f"{deal}|{name.lower()}"] = {
             "store": "biedronka", "deal": deal, "name": name,
             "price": r.get("price") or "", "dates": r.get("dates") or "",
-            "end": r.get("end") or "2099-01-01", "description": note, "link": url}
+            "end": r.get("end") or "2099-01-01", "description": note, "link": link}
 
 
 def gazetka_rows(browser):
@@ -145,16 +152,16 @@ def gazetka_rows(browser):
         page.close()
         links = list(dict.fromkeys(u.split("#")[0] for u in links if WANTED.search(u)))[:3]
         print(f"[gazetka] газеток: {len(links)}")
-        cache = {u: old[u] for u in links if u in old}
+        cache = {u: old[u] for u in links if old.get(u, {}).get("v") == 2}  # старі записи перечитуємо
         models = None
         for url in links:
-            entry = cache.setdefault(url, {"rows": {}, "done": [], "complete": False})
+            entry = cache.setdefault(url, {"v": 2, "rows": {}, "done": [], "complete": False})
             if entry["complete"]:
                 print(f"[gazetka] уже прочитана: {url}")
                 continue
             images = page_images(browser, url)
-            new = [(hashlib.sha1(i).hexdigest(), i) for i in images]
-            new = [(h, i) for h, i in new if h not in entry["done"]]
+            new = [(hashlib.sha1(i).hexdigest(), u, i) for u, i in images]
+            new = [x for x in new if x[0] not in entry["done"]]
             print(f"[gazetka] {url}: сторінок {len(images)}, нових {len(new)}")
             left = len(new)
             for n in range(0, len(new), 12):
@@ -162,13 +169,13 @@ def gazetka_rows(browser):
                     break
                 models = models or pick_models()
                 batch = new[n:n + 12]
-                found = read_pages(models, [i for _, i in batch])
+                found = read_pages(models, [i for _, _, i in batch])
                 if found is None:
                     failed += 1
                     continue
                 failed = 0
-                add_rows(entry, found, url)
-                entry["done"] += [h for h, _ in batch]
+                add_rows(entry, found, url, [u for _, u, _ in batch])
+                entry["done"] += [h for h, _, _ in batch]
                 left -= len(batch)
                 time.sleep(15)
             entry["complete"] = bool(images) and left == 0
