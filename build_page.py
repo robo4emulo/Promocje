@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright
 
 from gemini_gazetka import gazetka_rows
 from promocje import STORES, scrape
+from watch import alpro_rows
 
 PAGE = """<!doctype html><html lang="uk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -42,7 +43,7 @@ sel[k]=b.dataset.v;for(const x of b.parentElement.children)x.classList.toggle('o
 q.oninput=f;f();
 </script></body></html>"""
 
-DEALS = ["1+1", "2+2", "2-й за 1 zł"]
+DEALS = ["1+1", "2+2", "2-й за 1 zł", "⭐ Alpro"]
 SKIP = re.compile(r"gratis|cena|aktywuj|za 1\s*zł|^[\d.,]+\s*(zł)?$|sklepach", re.I)
 
 
@@ -83,7 +84,7 @@ def card(r):
 def chips(values, rows, key):
     total = f'<button class="on" data-v="">Усі ({len(rows)})</button>'
     return total + "".join(
-        f'<button data-v="{v}">{v.title()} ({sum(r[key] == v for r in rows)})</button>'
+        f'<button data-v="{v}">{v.title() if key == "store" else v} ({sum(r[key] == v for r in rows)})</button>'
         for v in values)
 
 
@@ -101,6 +102,7 @@ def main():
         page = browser.new_page(locale="pl-PL", viewport={"width": 1366, "height": 900})
         for store, urls in STORES.items():
             rows += scrape(page, store, urls)
+        rows += alpro_rows(browser)
         auto = gazetka_rows(browser)
         browser.close()
     manual = Path("gazetka.json")  # запасний список, виписаний вручну

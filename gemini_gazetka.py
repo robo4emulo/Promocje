@@ -17,6 +17,8 @@ API = "https://generativelanguage.googleapis.com/v1beta/"
 PROMPT = """Це сторінки польської газетки Biedronka. Випиши ЛИШЕ акції типів:
 "1+1" (gratis), "2+2" (gratis), "2-й за 1 zł" (drugi za 1 zł).
 Не включай 2+1 та знижки у відсотках. Нічого не вигадуй.
+Виняток: БУДЬ-ЯКУ акцію на Alpro Barista Kokos (також на всі напої Alpro
+чи Alpro Barista) додай з deal "⭐ Alpro".
 Відповідь: JSON-масив об'єктів з полями deal, name (товар польською),
 price (ціна без акції, наприклад "15,99", або ""), dates (як на сторінці),
 end (останній день акції, РРРР-ММ-ДД, поточний рік 2026/2027),
@@ -125,7 +127,7 @@ def read_pages(models, pages):
 def add_rows(entry, found, url, page_urls):
     for r in found:
         deal, name = r.get("deal"), r.get("name")
-        if deal not in ("1+1", "2+2", "2-й за 1 zł") or not name:
+        if deal not in ("1+1", "2+2", "2-й за 1 zł", "⭐ Alpro") or not name:
             continue
         try:  # посилання на саму сторінку з акцією
             link = page_urls[int(r["img"]) - 1] if int(r["img"]) > 0 else url
@@ -152,10 +154,10 @@ def gazetka_rows(browser):
         page.close()
         links = list(dict.fromkeys(u.split("#")[0] for u in links if WANTED.search(u)))[:3]
         print(f"[gazetka] газеток: {len(links)}")
-        cache = {u: old[u] for u in links if old.get(u, {}).get("v") == 2}  # старі записи перечитуємо
+        cache = {u: old[u] for u in links if old.get(u, {}).get("v") == 3}  # старі записи перечитуємо
         models = None
         for url in links:
-            entry = cache.setdefault(url, {"v": 2, "rows": {}, "done": [], "complete": False})
+            entry = cache.setdefault(url, {"v": 3, "rows": {}, "done": [], "complete": False})
             if entry["complete"]:
                 print(f"[gazetka] уже прочитана: {url}")
                 continue
