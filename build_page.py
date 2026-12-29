@@ -1,11 +1,13 @@
 """Збирає акції та створює мобільну сторінку site/index.html."""
 import html
+import json
 import re
 from datetime import date
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+from gemini_gazetka import gazetka_rows
 from promocje import STORES, scrape
 
 PAGE = """<!doctype html><html lang="uk"><head><meta charset="utf-8">
@@ -61,7 +63,8 @@ def details(text):
 
 def card(r):
     e = html.escape
-    name, price, dates = details(r["description"])
+    name, price, dates = ((r["name"], r["price"], r["dates"]) if "name" in r
+                          else details(r["description"]))
     out = (f'<article data-s="{r["store"]}" data-d="{e(r["deal"])}">'
            f'<span class="badge {r["store"]}">{r["store"].title()}</span>'
            f'<span class="badge deal">{e(r["deal"])}</span><h3>{e(name)}</h3>')
@@ -69,8 +72,8 @@ def card(r):
         out += f'<div class="price">{e(price)} zł</div>'
     if dates:
         out += f"<div>📅 {e(dates)}</div>"
-    if "kupon" in r["description"].lower():
-        out += "<div>📱 Потрібен купон у застосунку</div>"
+    if "kupon" in r["description"].lower() or "картка" in r["description"]:
+        out += "<div>📱 Потрібна картка або купон у застосунку</div>"
     out += f'<details><summary>Умови</summary>{e(r["description"])}</details>'
     if r["link"].startswith("http"):
         out += f'<a href="{e(r["link"])}">Відкрити на сайті →</a>'
@@ -98,7 +101,13 @@ def main():
         page = browser.new_page(locale="pl-PL", viewport={"width": 1366, "height": 900})
         for store, urls in STORES.items():
             rows += scrape(page, store, urls)
+        auto = gazetka_rows(browser)
         browser.close()
+    manual = Path("gazetka.json")  # запасний варіант, якщо ШІ нічого не прочитав
+    if not auto and manual.exists():
+        auto = json.loads(manual.read_text(encoding="utf-8"))
+    today = date.today().isoformat()  # минулі акції не показуємо
+    rows += [r for r in auto if r["end"] >= today]
     Path("site").mkdir(exist_ok=True)
     Path("site/index.html").write_text(render(rows), encoding="utf-8")
 
