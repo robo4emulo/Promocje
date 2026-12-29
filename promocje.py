@@ -28,7 +28,8 @@ STORES = {
 
 # група 1: 1+1 або 2+2; без групи: другий товар за 1 zł
 DEAL_PATTERN = (r"(?:^|(?<![\d+]))(?:(1\s*\+\s*1|2\s*\+\s*2)(?![\d+])"
-                r"|(?:drug[ia]|2\.)(?:\s+(?:produkt|sztuka|opakowanie|tańszy))*"
+                r"|(?:drug[ia]|2\.|2-g[ia]|2(?=\s+(?:szt|produkt|opak)))"
+                r"(?:,?\s+(?:produkt|sztuka|szt\.?|opakowanie|opak\.?|artykuł|tańsz[ya]))*"
                 r"\s+za\s+(?:1\s*zł|1,00\s*zł|złotówkę))")
 DEAL = re.compile(DEAL_PATTERN, re.I)
 
