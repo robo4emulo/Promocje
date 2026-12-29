@@ -46,7 +46,7 @@ EXTRACT_JS = r"""
     const alts = [...card.querySelectorAll('img[alt]')].map(i => i.alt.trim())
       .filter(Boolean).slice(0, 2);
     const a = card.closest('a') || card.querySelector('a');
-    return {text: [...new Set([...alts, text(card)])].join('\n').slice(0, 500), link: a ? a.href : ''};
+    return {text: [...new Set([...alts, text(card)])].join('\n'), link: a ? a.href : ''};
   });
 }
 """
@@ -67,7 +67,8 @@ def promo_links(page, base):
     found = []
     for href, label in links:
         url = urljoin(base, href).split("#")[0]
-        if urlparse(url).netloc.endswith(host) and PROMO_LINK.search(url + " " + label):
+        if (urlparse(url).netloc.endswith(host) and PROMO_LINK.search(url + " " + label)
+                and not re.search(r"rejestracja|logowanie", url, re.I)):
             found.append(url)
     return found
 
@@ -87,8 +88,12 @@ def scrape(page, store, starts):
             for item in items:
                 match = DEAL.search(item["text"])
                 if not match:
+                    print(f"    пропущено: {item['text'][:200]!r}")
                     continue
                 name = " | ".join(p.strip() for p in item["text"].splitlines() if p.strip())
+                if len(name) > 500:  # довгий блок: лишаємо фрагмент навколо акції
+                    pos = DEAL.search(name).start()
+                    name = name[max(0, pos - 250):pos + 250]
                 deal = match.group(1).replace(" ", "")
                 results.setdefault((deal, name), {
                     "date": date.today().isoformat(), "store": store, "deal": deal,
