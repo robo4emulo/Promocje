@@ -38,10 +38,15 @@ EXTRACT_JS = r"""
     re.test(text(e)) && ![...e.children].some(c => re.test(text(c))));
   return hits.map(e => {
     let card = e;
-    while (card.parentElement && text(card).length < 40
-           && text(card.parentElement).length <= 400) card = card.parentElement;
+    const count = t => (t.match(/(^|[^\d+])(1\s*\+\s*1|2\s*\+\s*2)(?![\d+])/g) || []).length;
+    // піднімаємось, поки в блоці лише одна акція: так захоплюється назва товару
+    while (card.parentElement && card.parentElement !== document.body
+           && text(card.parentElement).length <= 400
+           && count(text(card.parentElement)) <= 1) card = card.parentElement;
+    const alts = [...card.querySelectorAll('img[alt]')].map(i => i.alt.trim())
+      .filter(Boolean).slice(0, 2);
     const a = card.closest('a') || card.querySelector('a');
-    return {text: text(card).slice(0, 400), link: a ? a.href : ''};
+    return {text: [...new Set([...alts, text(card)])].join('\n').slice(0, 500), link: a ? a.href : ''};
   });
 }
 """
@@ -77,7 +82,9 @@ def scrape(page, store, starts):
         print(f"  [{store}] {url}")
         try:
             load(page, url)
-            for item in page.evaluate(EXTRACT_JS):
+            items = page.evaluate(EXTRACT_JS)
+            print(f"    заголовок: {page.title()!r}, збігів: {len(items)}")
+            for item in items:
                 match = DEAL.search(item["text"])
                 if not match:
                     continue
