@@ -10,6 +10,7 @@
 """
 import argparse
 import csv
+import json
 import re
 import time
 from datetime import date
@@ -25,20 +26,52 @@ STORES = {
     "rossmann": ["https://www.rossmann.pl/promocje"],
 }
 
-DEAL = re.compile(r"(?<![\d+])(1\s*\+\s*1|2\s*\+\s*2)(?![\d+])")
-PROMO_LINK = re.compile(r"promoc|okazj|oferta|gratis|1-1|2-2", re.I)
+# група 1: 1+1 або 2+2; без групи: другий товар за 1 zł
+DEAL_PATTERN = (r"(?:^|(?<![\d+]))(?:(1\s*\+\s*1|2\s*\+\s*2)(?![\d+])"
+                r"|(?:drug[ia]|2\.)(?:\s+(?:produkt|sztuka|opakowanie|tańszy))*"
+                r"\s+za\s+(?:1\s*zł|1,00\s*zł|złotówkę))")
+DEAL = re.compile(DEAL_PATTERN, re.I)
+
+
+def deal_name(match):
+    return match.group(1).replace(" ", "") if match.group(1) else "2-й за 1 zł"
+
+
+def rossmann_items(source, base):
+    """Акції Rossmann лежать у даних сторінки, а не у видимому тексті."""
+    items = []
+    for block in source.replace('\\"', '"').split('"navigateUrl":"')[1:]:
+        desc = re.search(r'"cmpDescription":"((?:[^"\\]|\\.)*)"', block)
+        if not desc:
+            continue
+        try:
+            text = json.loads(f'"{desc.group(1)}"')
+        except ValueError:
+            continue
+        if not DEAL.search(text):
+            continue
+        path = block.split('"')[0]
+        name = path.rstrip("/").split("/")[-1].split(",")[0].replace("-", " ")
+        price = re.search(r'"price":([\d.]+)', block)
+        cost = f"{price.group(1)} zł\n" if price else ""
+        items.append({"text": f"{name}\n{cost}{text}", "link": urljoin(base, path)})
+    return items
+
+PROMO_LINK = re.compile(r"promoc|okazj|oferta|gratis|1-1|2-2|za-1", re.I)
 MAX_PAGES = 15  # на один магазин
 
 # Шукаємо найменші елементи з "1+1"/"2+2" і піднімаємось до картки товару.
 EXTRACT_JS = r"""
-() => {
-  const re = /(^|[^\d+])(1\s*\+\s*1|2\s*\+\s*2)(?![\d+])/;
+(pattern) => {
+  const re = new RegExp(pattern, 'i');
+  const all = new RegExp(pattern, 'gi');
   const text = e => (e.innerText || e.getAttribute('alt') || '').trim();
-  const hits = [...document.querySelectorAll('body *')].filter(e =>
-    re.test(text(e)) && ![...e.children].some(c => re.test(text(c))));
+  const skip = 'script, style, noscript, template';  // службовий код
+  const hits = [...document.querySelectorAll('body *')].filter(e => !e.closest(skip) &&
+    re.test(text(e)) && ![...e.children].some(c => !c.matches(skip) && re.test(text(c))));
   return hits.map(e => {
     let card = e;
-    const count = t => (t.match(/(^|[^\d+])(1\s*\+\s*1|2\s*\+\s*2)(?![\d+])/g) || []).length;
+    const count = t => (t.match(all) || []).length;
     // піднімаємось, поки в блоці лише одна акція: так захоплюється назва товару
     while (card.parentElement && card.parentElement !== document.body
            && text(card.parentElement).length <= 400
@@ -83,7 +116,9 @@ def scrape(page, store, starts):
         print(f"  [{store}] {url}")
         try:
             load(page, url)
-            items = page.evaluate(EXTRACT_JS)
+            items = page.evaluate(EXTRACT_JS, DEAL_PATTERN)
+            if store == "rossmann":
+                items += rossmann_items(page.content(), url)
             print(f"    заголовок: {page.title()!r}, збігів: {len(items)}")
             for item in items:
                 match = DEAL.search(item["text"])
@@ -94,7 +129,7 @@ def scrape(page, store, starts):
                 if len(name) > 500:  # довгий блок: лишаємо фрагмент навколо акції
                     pos = DEAL.search(name).start()
                     name = name[max(0, pos - 250):pos + 250]
-                deal = match.group(1).replace(" ", "")
+                deal = deal_name(match)
                 results.setdefault((deal, name), {
                     "date": date.today().isoformat(), "store": store, "deal": deal,
                     "description": name, "link": item["link"] or url})
