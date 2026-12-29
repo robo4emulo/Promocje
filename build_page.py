@@ -103,9 +103,9 @@ def main():
             rows += scrape(page, store, urls)
         auto = gazetka_rows(browser)
         browser.close()
-    manual = Path("gazetka.json")  # запасний варіант, якщо ШІ нічого не прочитав
-    if not auto and manual.exists():
-        auto = json.loads(manual.read_text(encoding="utf-8"))
+    manual = Path("gazetka.json")  # запасний список, виписаний вручну
+    if len(auto) < 10 and manual.exists():  # ШІ прочитав замало
+        auto += json.loads(manual.read_text(encoding="utf-8"))
     today = date.today().isoformat()  # минулі акції не показуємо
     rows += [r for r in auto if r["end"] >= today]
     Path("site").mkdir(exist_ok=True)

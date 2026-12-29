@@ -70,13 +70,21 @@ def page_images(browser, url, limit=90):
         except Exception:
             pass
     idle = 0
-    while idle < 6 and len(images) < limit:  # гортаємо, поки з'являються нові
+    for n in range(2, limit, 2):  # відкриваємо сторінки за номером: #page=N
+        if idle >= 4 or len(images) >= limit:
+            break
         before = len(images)
-        page.keyboard.press("ArrowRight")
-        page.wait_for_timeout(1500)
+        try:
+            page.goto("about:blank")
+            page.goto(f"{url}#page={n}", wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(4000)
+            page.keyboard.press("ArrowRight")
+            page.wait_for_timeout(1000)
+        except Exception as e:
+            print(f"    сторінка {n}: {e}")
         idle = 0 if len(images) > before else idle + 1
     page.close()
-    return list(images.values())
+    return list(dict.fromkeys(images.values()))
 
 
 def read_pages(model, pages):
@@ -112,8 +120,8 @@ def gazetka_rows(browser):
         for url in links:
             images = page_images(browser, url)
             print(f"[gazetka] {url}: сторінок {len(images)}")
-            for i in range(0, len(images), 8):
-                for r in read_pages(model, images[i:i + 8]):
+            for i in range(0, len(images), 12):
+                for r in read_pages(model, images[i:i + 12]):
                     deal, name = r.get("deal"), r.get("name")
                     if deal not in ("1+1", "2+2", "2-й за 1 zł") or not name:
                         continue
